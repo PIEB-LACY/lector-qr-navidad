@@ -1,0 +1,231 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control de acceso - PIEB de Madrid</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f3f5f7;
+      margin: 0;
+      padding: 18px;
+      color: #333;
+      text-align: center;
+    }
+
+    .contenedor {
+      max-width: 550px;
+      margin: auto;
+      background: white;
+      padding: 20px;
+      border-radius: 14px;
+      box-shadow: 0 2px 10px #0001;
+    }
+
+    h2 { color: #245c7a; }
+
+    input, button {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 14px;
+      margin: 10px 0;
+      border-radius: 7px;
+      font-size: 16px;
+    }
+
+    input { border: 1px solid #ccc; }
+
+    button {
+      border: none;
+      background: #245c7a;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: .6;
+    }
+
+    #reader {
+      width: 100%;
+      margin: 15px auto;
+    }
+
+    #resultado {
+      display: none;
+      padding: 15px;
+      border-radius: 8px;
+      margin-top: 15px;
+    }
+
+    .correcto { background: #dff3e5; color: #176b35; }
+    .aviso { background: #fff1cc; color: #795500; }
+    .incorrecto { background: #fbe5e5; color: #922b2b; }
+  </style>
+</head>
+
+<body>
+
+<div class="contenedor">
+
+  <h2>Control de acceso</h2>
+  <p>Comida de Navidad · PIEB de Madrid</p>
+
+  <input id="tablet" value="Tablet 1" placeholder="Nombre del dispositivo">
+
+  <div id="reader"></div>
+
+  <button id="botonIniciar" onclick="iniciarEscaner()">
+    ACTIVAR CÁMARA
+  </button>
+
+  <div id="resultado"></div>
+
+  <button id="botonSiguiente"
+    style="display:none"
+    onclick="escanearSiguiente()">
+    SIGUIENTE ENTRADA
+  </button>
+
+</div>
+
+<script>
+const API_URL = "https://script.google.com/a/macros/iblacy.org/s/AKfycbxmp4kJKjg5YPOgXuyh2zA8axREG-_OZnt0O_ChOpc3vTPhwgPfXwAiSSSxOKYqYgb_/exec";
+
+let escaner = null;
+let escaneando = false;
+
+function iniciarEscaner() {
+  if (escaneando) return;
+
+  document.getElementById("resultado").style.display = "none";
+  document.getElementById("botonIniciar").disabled = true;
+  document.getElementById("botonIniciar").textContent = "INICIANDO CÁMARA...";
+
+  if (!escaner) {
+    escaner = new Html5Qrcode("reader");
+  }
+
+  escaner.start(
+    { facingMode: "environment" },
+    { fps: 10, qrbox: { width: 250, height: 250 } },
+    function(codigo) {
+      procesarCodigo(codigo);
+    },
+    function(error) {}
+  ).then(function() {
+    escaneando = true;
+    document.getElementById("botonIniciar").style.display = "none";
+
+  }).catch(function(error) {
+    document.getElementById("botonIniciar").disabled = false;
+    document.getElementById("botonIniciar").textContent = "ACTIVAR CÁMARA";
+    mostrarResultado("No se pudo activar la cámara",
+      error.message || error, "incorrecto");
+  });
+}
+
+function procesarCodigo(codigo) {
+  if (!escaneando) return;
+
+  escaneando = false;
+
+  escaner.stop().then(function() {
+    enviarCodigo(codigo);
+  }).catch(function(error) {
+    mostrarResultado("ERROR", error.message, "incorrecto");
+    document.getElementById("botonSiguiente").style.display = "block";
+  });
+}
+
+function enviarCodigo(codigo) {
+  const tablet = document.getElementById("tablet").value.trim();
+
+  const parametros = new URLSearchParams({
+    pagina: "apiAcceso",
+    identificador: codigo,
+    tablet: tablet,
+    callback: "recibirRespuesta"
+  });
+
+  const script = document.createElement("script");
+  script.src = API_URL + "?" + parametros.toString();
+
+  window.recibirRespuesta = function(respuesta) {
+    script.remove();
+
+    if (respuesta.ok) {
+      mostrarResultado(
+        "¡ACCESO AUTORIZADO!",
+        "<strong>" + escaparHTML(respuesta.nombre) +
+        "</strong><br>Entrada: " +
+        escaparHTML(respuesta.numeroEntrada) +
+        "<br>Menú: " + escaparHTML(respuesta.menu),
+        "correcto"
+      );
+
+    } else if (respuesta.duplicada) {
+      mostrarResultado(
+        "ENTRADA YA UTILIZADA",
+        escaparHTML(respuesta.mensaje) +
+        "<br>Entrada: " + escaparHTML(respuesta.numeroEntrada) +
+        "<br>Nombre: " + escaparHTML(respuesta.nombre),
+        "aviso"
+      );
+
+    } else {
+      mostrarResultado(
+        "ACCESO NO AUTORIZADO",
+        escaparHTML(respuesta.mensaje),
+        "incorrecto"
+      );
+    }
+
+    document.getElementById("botonSiguiente").style.display = "block";
+  };
+
+  script.onerror = function() {
+    script.remove();
+    mostrarResultado(
+      "ERROR DE CONEXIÓN",
+      "No se pudo conectar con el sistema de entradas.",
+      "incorrecto"
+    );
+    document.getElementById("botonSiguiente").style.display = "block";
+  };
+
+  document.body.appendChild(script);
+}
+
+function escanearSiguiente() {
+  document.getElementById("resultado").style.display = "none";
+  document.getElementById("botonSiguiente").style.display = "none";
+  document.getElementById("botonIniciar").style.display = "block";
+  document.getElementById("botonIniciar").disabled = false;
+  iniciarEscaner();
+}
+
+function mostrarResultado(titulo, detalle, clase) {
+  const resultado = document.getElementById("resultado");
+  resultado.className = clase;
+  resultado.innerHTML = "<h2>" + titulo + "</h2><p>" + detalle + "</p>";
+  resultado.style.display = "block";
+}
+
+function escaparHTML(texto) {
+  return String(texto || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+</script>
+
+</body>
+</html>
